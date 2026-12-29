@@ -1,0 +1,7 @@
+# Current curriculum targets 1.37. Package patch is resolved at provisioning.
+kubernetes_minor: "1.37"
+calico_version: "v3.33.0"
+helm_version: "v3.19.0"
+ubuntu_image: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
+# Optional "shared" uses Lima's socket_vmnet managed network; see README.
+network: "user-v2"

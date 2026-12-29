@@ -1,0 +1,159 @@
+---
+- name: Prepare all disposable Linux machines
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for cloud-init
+      ansible.builtin.command: cloud-init status --wait --long
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+    - name: Install base tools
+      ansible.builtin.apt:
+        name: [curl, ca-certificates, gpg, jq, vim, bash-completion, openssh-client, python3-yaml]
+        update_cache: true
+        lock_timeout: 180
+    - name: Configure Kubernetes repository
+      ansible.builtin.shell: |
+        set -eu
+        install -d -m 0755 /etc/apt/keyrings
+        curl -fsSL https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/Release.key | gpg --dearmor --batch --yes -o /etc/apt/keyrings/kubernetes.gpg
+        echo 'deb [signed-by=/etc/apt/keyrings/kubernetes.gpg] https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/ /' > /etc/apt/sources.list.d/kubernetes.list
+      args:
+        executable: /bin/bash
+    - name: Install kubectl everywhere
+      ansible.builtin.apt:
+        name: kubectl
+        update_cache: true
+        lock_timeout: 180
+    - name: Install Helm on the exam terminal
+      when: inventory_hostname == 'terminal'
+      ansible.builtin.shell: |
+        set -euo pipefail
+        d=$(mktemp -d)
+        trap 'rm -rf "$d"' EXIT
+        cd "$d"
+        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-arm64.tar.gz
+        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-arm64.tar.gz.sha256sum
+        sha256sum -c helm-{{ helm_version }}-linux-arm64.tar.gz.sha256sum
+        tar xzf helm-{{ helm_version }}-linux-arm64.tar.gz
+        install -m 0755 linux-arm64/helm /usr/local/bin/helm
+      args:
+        executable: /bin/bash
+- name: Configure Kubernetes nodes
+  hosts: nodes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Configure kernel, runtime and Kubernetes tools
+      ansible.builtin.shell: |
+        set -euo pipefail
+        swapoff -a
+        sed -i.bak '/^[^#].*[[:space:]]swap[[:space:]]/s/^/#/' /etc/fstab
+        printf 'overlay\nbr_netfilter\n' >/etc/modules-load.d/cka.conf
+        modprobe overlay
+        modprobe br_netfilter
+        printf 'net.ipv4.ip_forward=1\nnet.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\n' >/etc/sysctl.d/99-cka.conf
+        sysctl --system >/dev/null
+        apt-get -o DPkg::Lock::Timeout=180 install -y containerd kubelet kubeadm cri-tools
+        mkdir -p /etc/containerd
+        containerd config default >/etc/containerd/config.toml
+        sed -i 's/SystemdCgroup = false/SystemdCgroup = true/g' /etc/containerd/config.toml
+        systemctl enable --now containerd
+        systemctl restart containerd
+        printf 'KUBELET_EXTRA_ARGS=--node-ip={{ exam_ip }}\n' >/etc/default/kubelet
+        systemctl enable kubelet
+        apt-mark hold kubelet kubeadm kubectl
+        hostnamectl set-hostname {{ inventory_hostname }}
+      args:
+        executable: /bin/bash
+- name: Populate portable container image cache
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Prime and distribute simulator container images
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -m
+          - cka.imagecache
+          - prepare
+      args:
+        chdir: "{{ playbook_dir }}/.."
+- name: Initialize independent control planes
+  hosts: control_planes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read installed kubeadm version
+      ansible.builtin.command: kubeadm version -o short
+      register: cache_kubeadm_version
+      changed_when: false
+    - name: Initialize kubeadm
+      ansible.builtin.command: >-
+        kubeadm init --apiserver-advertise-address={{ exam_ip }}
+        --kubernetes-version={{ cache_kubeadm_version.stdout }}
+        --pod-network-cidr=10.244.0.0/16
+        --service-cidr=10.96.0.0/12
+        --node-name={{ inventory_hostname }}
+        --cri-socket=unix:///run/containerd/containerd.sock
+      args:
+        creates: /etc/kubernetes/admin.conf
+    - name: Download Calico manifest
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/calico.yaml
+        dest: /tmp/cka-calico.yaml
+        mode: '0644'
+    - name: Configure Calico for the exam network
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import yaml
+        p='/tmp/cka-calico.yaml'
+        docs=list(yaml.safe_load_all(open(p)))
+        for d in docs:
+            if d and d.get('kind')=='DaemonSet' and d['metadata']['name']=='calico-node':
+                c=next(c for c in d['spec']['template']['spec']['containers'] if c['name']=='calico-node')
+                e=c.setdefault('env',[])
+                values={'CALICO_IPV4POOL_CIDR':'10.244.0.0/16','IP_AUTODETECTION_METHOD':'kubernetes-internal-ip','CALICO_IPV4POOL_IPIP':'Never','CALICO_IPV4POOL_VXLAN':'Always'}
+                e[:]=[x for x in e if x['name'] not in values]
+                e.extend({'name':k,'value':v} for k,v in values.items())
+        with open(p,'w') as f: yaml.safe_dump_all(docs,f)
+        PY
+        kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f /tmp/cka-calico.yaml
+      args:
+        executable: /bin/bash
+    - name: Generate join command
+      ansible.builtin.command: kubeadm token create --print-join-command
+      register: join_command
+      no_log: true
+- name: Join each worker to its own control plane
+  hosts: workers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Join
+      ansible.builtin.shell: "{{ hostvars[control_plane].join_command.stdout }} --node-name {{ inventory_hostname }} --cri-socket unix:///run/containerd/containerd.sock"
+      args:
+        creates: /etc/kubernetes/kubelet.conf
+      no_log: true
+- name: Verify each disposable cluster
+  hosts: control_planes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for two nodes
+      ansible.builtin.command: kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes -o name
+      register: nodes_seen
+      until: nodes_seen.stdout_lines | length == 2
+      retries: 30
+      delay: 5
+      changed_when: false
+    - name: Wait for Ready
+      ansible.builtin.command: kubectl --kubeconfig /etc/kubernetes/admin.conf wait --for=condition=Ready nodes --all --timeout=360s
+      changed_when: false
+    - name: Wait for DNS
+      ansible.builtin.command: kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system rollout status deployment/coredns --timeout=300s
+      changed_when: false
