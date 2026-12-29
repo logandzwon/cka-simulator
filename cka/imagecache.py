@@ -104,6 +104,47 @@ def export_image(node, image):
     return archive
 
 
+
+def download_archive(image):
+    image = canonical(image)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    archive, meta = cache_paths(image)
+
+    temp = archive.with_name(
+        archive.name + "." + uuid.uuid4().hex + ".partial"
+    )
+
+    try:
+        lab.run([
+            "skopeo",
+            "--override-os", "linux",
+            "--override-arch", "arm64",
+            "copy",
+            "--retry-times", "3",
+            f"docker://{image}",
+            f"docker-archive:{temp}:{image}"
+        ], timeout=600)
+
+        size = temp.stat().st_size
+        if not size:
+            raise RuntimeError(f"Empty archive for {image}")
+
+        metadata = {
+            "image": image,
+            "platform": PLATFORM,
+            "bytes": size,
+            "sha256": sha256(temp)
+        }
+
+        temp.replace(archive)
+        meta.write_text(json.dumps(metadata, indent=2))
+
+        return archive
+
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def import_image(node, image, archive):
     remote = "/tmp/cka-image-" + uuid.uuid4().hex + ".tar"
     try:
@@ -149,12 +190,10 @@ def ensure_images(images, *, populate_only=False):
                     break
                 except subprocess.CalledProcessError:
                     print(f"Existing image on {source} could not be exported.", flush=True)
+                    present[source].discard(image)
             if archive is None:
-                source = targets[0]
-                print(f"Cache miss: pulling {image} on {source}", flush=True)
-                pull(source, image)
-                present[source].add(image)
-                archive = export_image(source, image)
+                print(f"Cache miss: downloading {image} with Skopeo", flush=True)
+                archive = download_archive(image)
         else:
             print(f"Cache hit: {image}", flush=True)
         if not populate_only:
