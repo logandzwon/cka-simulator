@@ -229,10 +229,24 @@ def inventory(config):
     inv={"all":{"hosts":hosts,"vars":config,"children":{"nodes":{"hosts":{n:{} for n in lab.NODES}},"control_planes":{"hosts":{"a-cp":{},"b-cp":{}}},"workers":{"hosts":{"a-worker":{"control_plane":"a-cp"},"b-worker":{"control_plane":"b-cp"}}}}}}
     return hosts,inv
 
+from subprocess import CalledProcessError, TimeoutExpired
+
 def validate_clusters():
     for n in lab.NODES:
         lab.output("terminal","bash","-c",'timeout 5 bash -c "echo >/dev/tcp/$1/22"',"_",ip(n))
     for c in ("a","b"):
+        print(f"Waiting for cluster {c} API server...", flush=True)
+        deadline = time.monotonic() + 300
+        while True:
+            try:
+                lab.kubectl(c, "get", "--raw=/readyz", timeout=20)
+                break
+            except (CalledProcessError, TimeoutExpired) as exc:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"Cluster {c} API did not become ready"
+                    ) from exc
+                time.sleep(5)
         lab.kubectl(c,"wait","--for=condition=Ready","nodes","--all","--timeout=240s",timeout=260)
         lab.kubectl(c,"-n","kube-system","rollout","status","deploy/coredns","--timeout=240s",timeout=260)
         nodes=lab.get(c,"get","nodes")["items"]
