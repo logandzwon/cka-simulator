@@ -27,7 +27,7 @@ class ExamApp(App):
         super().__init__()
         self.sid=id
         self.exam_state=session.read(id)
-        self.tasks,_=make(self.exam_state["seed"])
+        self.tasks=session.tasks_for(self.exam_state)
         self.index=0
         self.busy=False
         self.confirming=False
@@ -63,7 +63,7 @@ class ExamApp(App):
         remain=session.remaining(self.exam_state)
         clock="Untimed" if remain is None else f"{remain//3600:02}:{remain%3600//60:02}:{remain%60:02}"
         done=sum(bool(v.get("done")) for v in self.exam_state["progress"].values())
-        self.query_one("#top",Static).update(Text(f"{self.exam_state['mode'].upper()}  |  {clock}  |  Marked done {done}/17  |  Open a second Mac terminal: cka shell"))
+        self.query_one("#top",Static).update(Text(f"{self.exam_state['mode'].upper()}  |  {clock}  |  Marked done {done}/{len(self.tasks)}  |  Open a second Mac terminal: cka shell"))
         if remain==0 and not self.busy:
             self.begin_submit(auto=True)
 

@@ -4,6 +4,7 @@ import json, sqlite3, time
 from contextlib import contextmanager
 from .lab import STATE
 from .questions import make, grade_task
+from . import bank_v2
 
 DB=STATE/"results.sqlite3"
 
@@ -20,16 +21,20 @@ def connect():
             progress TEXT NOT NULL DEFAULT '{}', results TEXT, finished REAL
         );
         """)
+        con.execute("CREATE TABLE IF NOT EXISTS session_plans (session_id INTEGER PRIMARY KEY, plan TEXT NOT NULL)")
         with con: yield con
     finally: con.close()
 
-def create(seed,mode,minutes,now=None):
+def create(seed,mode,minutes,now=None,*,plan=None):
     now=time.time() if now is None else now
     with connect() as db:
         if db.execute("SELECT 1 FROM sessions WHERE status IN ('running','grading')").fetchone():
             raise RuntimeError("An active exam exists. Resume it or reset the lab.")
         cur=db.execute("INSERT INTO sessions(seed,mode,started,deadline,status) VALUES(?,?,?,?,?)",
                        (seed,mode,now,now+minutes*60 if minutes else None,"running"))
+        if plan is not None:
+            bank_v2.tasks_for(seed,plan)  # validate before persisting
+            db.execute("INSERT INTO session_plans(session_id,plan) VALUES (?,?)",(cur.lastrowid,json.dumps(plan)))
         return cur.lastrowid
 
 def read(id=None):
@@ -39,7 +44,12 @@ def read(id=None):
         s=dict(row)
         s["progress"]=json.loads(s["progress"])
         s["results"]=json.loads(s["results"]) if s["results"] else None
+        plan_row=db.execute("SELECT plan FROM session_plans WHERE session_id=?",(s["id"],)).fetchone()
+        s["plan"]=json.loads(plan_row["plan"]) if plan_row else None
         return s
+
+def tasks_for(s):
+    return bank_v2.tasks_for(s["seed"],s["plan"]) if s.get("plan") else make(s["seed"])[0]
 
 def remaining(s,now=None):
     return None if s["deadline"] is None else max(0,int(__import__("math").ceil(s["deadline"]-(time.time() if now is None else now))))
@@ -76,11 +86,12 @@ def submit(id, *, auto=False, callback=None):
             if db.execute("UPDATE sessions SET status='grading' WHERE id=? AND status='running'",(id,)).rowcount!=1:
                 raise RuntimeError("Session was already submitted.")
     if expired: raise RuntimeError("Timer expired while simulator was closed. No trustworthy score; reset and try again.")
-    tasks,_=make(row["seed"])
+    current=read(id)
+    tasks=tasks_for(current)
     results=[]
     for i,t in enumerate(tasks,1):
         if callback: callback(i,len(tasks),t.id)
-        results.append(grade_task(t))
+        results.append(bank_v2.grade(t) if current.get("plan") else grade_task(t))
         # Persist intermediate results; interrupted grading is explicitly incomplete.
         with connect() as db:
             db.execute("UPDATE sessions SET results=? WHERE id=? AND status='grading'",(json.dumps(results),id))
