@@ -164,3 +164,49 @@ def mark_dirty():
 def shell():
     lima("shell", "--workdir=/tmp", name("terminal"), "bash", "-lc", 'cd ~/exam && exec bash -i')
 
+# v0.3: deployment dispatch. The original Lima implementation above remains intact.
+def is_kvm():
+    return os.environ.get("CKA_BACKEND") == "kvm"
+
+_lima_guest, _lima_copy, _lima_provision = guest, lima, provision
+_lima_destroy, _lima_shell, _lima_doctor = destroy, shell, doctor
+
+def guest(node, *args, **kwargs):
+    if is_kvm():
+        from . import kvm
+        return kvm.guest(node, *args, **kwargs)
+    return _lima_guest(node, *args, **kwargs)
+
+def lima(*args, **kwargs):
+    if is_kvm():
+        # Compatibility adapter for the shared cache's existing file transfer API.
+        # No Lima commands, host SSH or arbitrary machines allowed.
+        from . import kvm
+        if len(args)==3 and args[0]=="copy":
+            return kvm.copy(args[1],args[2],**kwargs)
+        raise RuntimeError("Lima command unavailable on KVM backend")
+    return _lima_copy(*args, **kwargs)
+
+def provision():
+    if is_kvm():
+        from . import kvm
+        return kvm.provision()
+    return _lima_provision()
+
+def destroy():
+    if is_kvm():
+        from . import kvm
+        return kvm.destroy()
+    return _lima_destroy()
+
+def shell():
+    if is_kvm():
+        from . import kvm
+        return kvm.shell()
+    return _lima_shell()
+
+def doctor():
+    if is_kvm():
+        from . import kvm
+        return kvm.doctor()
+    return _lima_doctor()

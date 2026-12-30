@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "local-cka-simulator"
-version = "0.1.0"
+version = "0.3.0"
 description = "Independent local Kubernetes administrator practice lab"
 requires-python = ">=3.11"
 dependencies = ["textual>=0.89,<9", "PyYAML>=6,<7", "ansible-core>=2.18,<2.22"]

@@ -34,11 +34,11 @@
         d=$(mktemp -d)
         trap 'rm -rf "$d"' EXIT
         cd "$d"
-        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-arm64.tar.gz
-        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-arm64.tar.gz.sha256sum
-        sha256sum -c helm-{{ helm_version }}-linux-arm64.tar.gz.sha256sum
-        tar xzf helm-{{ helm_version }}-linux-arm64.tar.gz
-        install -m 0755 linux-arm64/helm /usr/local/bin/helm
+        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-{{ guest_arch | default('arm64') }}.tar.gz
+        curl -fsSLO https://get.helm.sh/helm-{{ helm_version }}-linux-{{ guest_arch | default('arm64') }}.tar.gz.sha256sum
+        sha256sum -c helm-{{ helm_version }}-linux-{{ guest_arch | default('arm64') }}.tar.gz.sha256sum
+        tar xzf helm-{{ helm_version }}-linux-{{ guest_arch | default('arm64') }}.tar.gz
+        install -m 0755 linux-{{ guest_arch | default('arm64') }}/helm /usr/local/bin/helm
       args:
         executable: /bin/bash
 - name: Configure Kubernetes nodes

@@ -17,7 +17,9 @@ import yaml
 from . import lab
 
 CACHE = lab.ROOT / "cache" / "images"
-PLATFORM = "linux/arm64"
+if lab.is_kvm():
+    CACHE = CACHE / "amd64"
+PLATFORM = "linux/amd64" if lab.is_kvm() else "linux/arm64"
 CRI = ("sudo", "crictl", "--runtime-endpoint=unix:///run/containerd/containerd.sock")
 CTR = ("sudo", "ctr", "-n", "k8s.io", "images")
 
@@ -296,6 +298,16 @@ def clear():
         shutil.rmtree(CACHE)
     print("Local image archives cleared. Running VMs and exam history are untouched.")
 
+
+# v0.3: retain the existing Mac image cache unchanged. On Linux, use native
+# AMD64 Skopeo archives with the same validation and import contract.
+if lab.is_kvm():
+    def ensure_images(images, *, populate_only=False):
+        import sys
+        from . import kvm_cache
+        from .kvm import confined
+        confined()
+        return kvm_cache.ensure_images(sys.modules[__name__], images, populate_only=populate_only)
 
 if __name__ == "__main__":
     # Internal Ansible entry point; the parent cka provision already holds the lock.

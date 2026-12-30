@@ -126,7 +126,7 @@ def main(argv=None):
                     else:
                         bank_v2.setup(seed,selected)
                     sid=session.create(seed,args.mode,120 if args.mode=="exam" else args.minutes,plan=selected)
-                    print("Open a second Mac terminal, activate .venv, and run cka shell.")
+                    print("Open a second terminal and run cka shell (via docker compose exec simulator on Linux).")
                     ui(sid)
                 elif args.cmd=="resume":
                     s=session.read()

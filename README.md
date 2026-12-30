@@ -1,4 +1,4 @@
-# Local CKA Simulator — v0.2.0
+# Local CKA Simulator — v0.3.0
 
 A free, independent, performance-based CKA practice environment for an Apple Silicon
 Mac. It uses **actual kubeadm clusters** in native Ubuntu ARM64 virtual machines, not
