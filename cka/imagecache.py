@@ -32,6 +32,10 @@ def canonical(image):
     first = image.split("/")[0]
     if "/" not in image or not ("." in first or ":" in first or first == "localhost"):
         image = "docker.io/" + ("library/" if "/" not in image else "") + image
+    if image.startswith("docker.io/"):
+        repository = image[len("docker.io/"):]
+        if "/" not in repository:
+            image = "docker.io/library/" + repository
     return image
 
 
