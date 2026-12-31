@@ -1,7 +1,7 @@
 """Read-only interpretation of submitted session results, including legacy rows."""
 from __future__ import annotations
 import json
-from . import bank_v2
+from . import bank_v3
 
 def stats(rows):
     result={}
@@ -25,8 +25,8 @@ def stats(rows):
 
 def show(rows):
     history=stats(rows)
-    bank,_=bank_v2.build(42)
-    for domain in bank_v2.DOMAINS:
+    bank,_=bank_v3.build(42)
+    for domain in bank_v3.DOMAINS:
         entries=[(k,s) for k,s in bank.items() if s.task.domain==domain]
         seen=sum(k in history for k,_ in entries)
         mastered=sum(history.get(k,{}).get("last",0)==1 for k,_ in entries)

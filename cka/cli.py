@@ -3,7 +3,7 @@ import argparse, secrets, sys, subprocess, time, fcntl
 from contextlib import contextmanager
 from . import lab, session
 from .questions import make, setup
-from . import bank_v2, history_v2
+from . import bank_v3, history_v2
 
 @contextmanager
 def lock():
@@ -59,10 +59,13 @@ def main(argv=None):
     a.add_argument("--mode",choices=["study","practice","exam"],default="exam")
     a.add_argument("--seed",type=int)
     a.add_argument("--legacy",action="store_true",help="Use original 17-question exam")
+    a.add_argument("--profile",choices=["standard","full","v2"],default="standard",help="full enables experimental live addons and control-plane faults")
+    a.add_argument("--focus",help="Include stable objective ID in study/practice (not exam)")
     a.add_argument("--minutes",type=int,help="Practice mode only; exam is always 120 minutes")
     a=sub.add_parser("review"); a.add_argument("--id",type=int)
     a=sub.add_parser("questions"); a.add_argument("--seed",type=int,default=42)
     a.add_argument("--legacy",action="store_true")
+    a.add_argument("--profile",choices=["standard","full","v2"],default="standard")
     sub.add_parser("bank",help="Display objective counts without spoilers")
     sub.add_parser("question-history",help="Progress by objective (no answers)")
     args=p.parse_args(argv)
@@ -70,12 +73,13 @@ def main(argv=None):
         if args.cmd=="doctor": lab.doctor()
         elif args.cmd=="questions":
             print("Preview only: do not use this seed for a blind exam.")
-            tasks=make(args.seed)[0] if args.legacy else bank_v2.tasks_for(args.seed,bank_v2.plan(args.seed))
+            tasks=make(args.seed)[0] if args.legacy else bank_v3.tasks_for(args.seed,bank_v3.plan(args.seed,profile=args.profile))
             for t in tasks: print(f"\n{t.id} | {t.context} | {t.points} points\n{t.prompt}")
         elif args.cmd=="bank":
-            bank,_=bank_v2.build(42)
-            print(f"Bank v{bank_v2.VERSION}: {len(bank)} objectives; 17 sampled per 100-point exam")
-            for d,w in bank_v2.DOMAINS.items():
+            bank,_=bank_v3.build(42)
+            standard=sum(not getattr(s,"experimental",False) for s in bank.values())
+            print(f"Bank v{bank_v3.VERSION}: {len(bank)} objectives ({standard} standard; {len(bank)-standard} full-profile only); 17 sampled per 100-point exam")
+            for d,w in bank_v3.DOMAINS.items():
                 print(f"  {d:18} {sum(x.task.domain==d for x in bank.values()):3} objectives | {w} points")
         elif args.cmd=="question-history":
             history_v2.show(session.list_sessions())
@@ -117,14 +121,15 @@ def main(argv=None):
                     if not -(2**63)<=seed<2**63: p.error("seed outside SQLite integer range")
                     if any(x["status"] in ("running","grading") for x in session.list_sessions()):
                         raise RuntimeError("An active session exists. Resume or reset first.")
-                    selected=None if args.legacy else bank_v2.plan(seed,args.mode,history_v2.stats(session.list_sessions()) if args.mode=="study" else None)
+                    if args.legacy and args.focus: raise RuntimeError("--focus cannot be combined with --legacy")
+                    selected=None if args.legacy else bank_v3.plan(seed,args.mode,history_v2.stats(session.list_sessions()) if args.mode=="study" else None,profile=args.profile,focus=args.focus)
                     if selected is not None:
-                        bank_v2.tasks_for(seed,selected)
+                        bank_v3.tasks_for(seed,selected)
                     lab.mark_dirty()
                     if selected is None:
                         setup(seed)
                     else:
-                        bank_v2.setup(seed,selected)
+                        bank_v3.setup(seed,selected)
                     sid=session.create(seed,args.mode,120 if args.mode=="exam" else args.minutes,plan=selected)
                     print("Open a second terminal and run cka shell (via docker compose exec simulator on Linux).")
                     ui(sid)

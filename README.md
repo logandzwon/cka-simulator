@@ -1,4 +1,9 @@
-# Local CKA Simulator — v0.3.0
+# Local CKA Simulator — v0.4.0
+
+## v0.4.0 exam realism upgrade
+
+The bank now contains 143 original objectives (108 retained + 35 advanced). See [CKA-BANK-V3.md](CKA-BANK-V3.md) for profiles, validation and limitations. The standard profile excludes unvalidated infrastructure-heavy tasks; `--profile full` opts into them. Older figures and bank-v2 examples below describe the prior version.
+
 
 A free, independent, performance-based practice environment for the Certified
 Kubernetes Administrator (CKA) examination. Practice on real Kubernetes clusters,
